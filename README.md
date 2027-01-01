@@ -35,6 +35,7 @@ python scripts/download_models.py
 
 - 将 `llama.cpp` Windows 发行版中的 `llama-server.exe`（及 DLL）放到 `bin/`。
 - 将 `Hy-MT2-1.8B-Q4_K_M.gguf` 放到 `models/llm/`（或运行 `python scripts/download_local_llm.py` 下载）。
+- 完整图文步骤（含 **ModelScope 国内高速下载**、其他 GGUF 模型与 **Ollama / LM Studio** 接入）见：[本地大模型与推理框架导入教程](docs/LOCAL_LLM_GUIDE.md)。
 
 ### 4. 启动程序
 
@@ -61,6 +62,11 @@ python scripts/download_models.py
 - `src/translate/`：统一翻译接口、`LocalLLMManager` 与 OpenAI 兼容客户端
 - `src/ui/`：`PySide6` 现代浅色控制面板与透明置顶悬浮字幕窗
 - `scripts/`：模型下载脚本
+
+## 致谢与第三方声明
+
+- 核心依赖：`PySide6`（LGPL-3.0）、`sherpa-onnx`（Apache-2.0）、`numpy`（BSD-3-Clause）、`httpx`（BSD-3-Clause）、`keyring`（MIT）、`pyaudiowpatch`（MIT）。
+- 外部推理框架与模型权重均由用户自行下载获取，遵循各自原始协议：`llama.cpp`（MIT）、`Silero VAD`（MIT）、`SenseVoiceSmall`（FunASR / Apache-2.0）、`HY-MT2-1.8B`（Tencent Hunyuan Community License）。
 
 ## 开源协议
 
