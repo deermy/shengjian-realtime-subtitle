@@ -1,0 +1,15 @@
+{
+  "id": "gaming_auto_zh",
+  "name": "游戏 / 语音开黑",
+  "process_match": ["Discord.exe"],
+  "src_lang": "auto",
+  "dst_lang": "zh",
+  "translator_mode": "api",
+  "system_prompt": "你是游戏语音实时字幕翻译助手。请将对话翻译为简短、直白、自然的口语以便快速阅读；若输入已是目标语言，请原样精简输出。不要解释，只输出译文。",
+  "glossary": {},
+  "subtitle_style": {
+    "font_size": 21,
+    "src_color": "#FFE8B6",
+    "dst_color": "#FFFFFF"
+  }
+}

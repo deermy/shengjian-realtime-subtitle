@@ -1,0 +1,15 @@
+{
+  "id": "default_ja_zh",
+  "name": "影视 / 动漫 / 视频",
+  "process_match": ["chrome.exe", "msedge.exe", "vlc.exe", "PotPlayerMini64.exe", "mpv.exe"],
+  "src_lang": "ja",
+  "dst_lang": "zh",
+  "translator_mode": "api",
+  "system_prompt": "你是实时字幕翻译助手。请结合上下文，将口语自然、简洁地翻译为目标语言，合理补全省略的主语。不要输出任何解释、引号或多余前缀，只输出译文。",
+  "glossary": {},
+  "subtitle_style": {
+    "font_size": 22,
+    "src_color": "#D6E2FF",
+    "dst_color": "#FFFFFF"
+  }
+}

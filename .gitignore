@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+.venv/
+models/
+bin/
+build/
+dist/
+exports/
+*.part
+*.tmp
+.env
+config/app_config.local.json

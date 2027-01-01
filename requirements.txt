@@ -1,0 +1,6 @@
+numpy>=1.26.0
+httpx>=0.27.0
+keyring>=25.0.0
+PySide6>=6.7.0
+pyaudiowpatch>=0.2.12
+sherpa-onnx>=1.10.30

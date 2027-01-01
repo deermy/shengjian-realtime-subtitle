@@ -1,0 +1,15 @@
+{
+  "id": "meeting_en_zh",
+  "name": "会议 / 课程 / 讲座",
+  "process_match": ["Zoom.exe", "ms-teams.exe", "chrome.exe", "msedge.exe"],
+  "src_lang": "en",
+  "dst_lang": "zh",
+  "translator_mode": "api",
+  "system_prompt": "你是实时会议与课程字幕翻译助手。请将发言准确、简洁地翻译为目标语言，保留必要的技术术语或专有名词。不要输出解释、引号或多余前缀，只输出译文。",
+  "glossary": {},
+  "subtitle_style": {
+    "font_size": 20,
+    "src_color": "#D8E6F3",
+    "dst_color": "#FFFFFF"
+  }
+}

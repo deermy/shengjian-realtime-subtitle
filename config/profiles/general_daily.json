@@ -1,0 +1,15 @@
+{
+  "id": "general_daily",
+  "name": "通用日常",
+  "process_match": [],
+  "src_lang": "auto",
+  "dst_lang": "zh",
+  "translator_mode": "api",
+  "system_prompt": "你是实时字幕翻译助手。请将输入自然、准确地翻译为目标语言；若输入已是目标语言，请原样输出。不要输出任何解释或多余内容，只输出译文。",
+  "glossary": {},
+  "subtitle_style": {
+    "font_size": 22,
+    "src_color": "#DCE7FF",
+    "dst_color": "#FFFFFF"
+  }
+}

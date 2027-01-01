@@ -1,0 +1,50 @@
+{
+  "api": {
+    "provider": "openai-compatible",
+    "base_url": "",
+    "model": "",
+    "timeout_sec": 12.0,
+    "temperature": 0.1,
+    "max_tokens": 160,
+    "reasoning_effort": "none"
+  },
+  "audio": {
+    "sample_rate": 16000,
+    "frame_ms": 30,
+    "target_pid": null,
+    "device_index": null
+  },
+  "vad": {
+    "model_path": "models/silero_vad.onnx",
+    "threshold": 0.42,
+    "min_silence_ms": 260,
+    "min_speech_ms": 200,
+    "max_speech_sec": 2.8
+  },
+  "asr": {
+    "model_dir": "models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17",
+    "num_threads": 4,
+    "provider": "cpu",
+    "use_itn": true
+  },
+  "translation": {
+    "context_window": 2,
+    "translate_drafts": true
+  },
+  "local_llm": {
+    "enabled": false,
+    "server_path": "bin/llama-server.exe",
+    "model_path": "models/llm/Hy-MT2-1.8B-Q4_K_M.gguf",
+    "host": "127.0.0.1",
+    "port": 18080,
+    "ctx_size": 2048,
+    "n_gpu_layers": 99
+  },
+  "ui": {
+    "max_lines": 2,
+    "font_size": 22,
+    "bg_opacity": 145,
+    "click_through": false,
+    "active_profile": "default_ja_zh"
+  }
+}
