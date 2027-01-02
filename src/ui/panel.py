@@ -363,9 +363,9 @@ class ControlPanel(QMainWindow):
 
     def _build_ui(self) -> None:
         container = QWidget()
-        container.setObjectName("rootPage")
+        container.setObjectName("windowShell")
         container.setStyleSheet(
-            "QWidget#rootPage { background: #F4F6FA; border: 1px solid #CBD5E1; border-radius: 12px; }"
+            "QWidget#windowShell { background: #F4F6FA; border: 1px solid #CBD5E1; border-radius: 12px; }"
             "QWidget#headerBar { background: #FFFFFF; border-top-left-radius: 11px; border-top-right-radius: 11px; border-bottom: 1px solid #EEF2F7; }"
             "QWidget#bottomBar { background: #FFFFFF; border-bottom-left-radius: 11px; border-bottom-right-radius: 11px; border-top: 1px solid #E2E8F0; }"
         )
