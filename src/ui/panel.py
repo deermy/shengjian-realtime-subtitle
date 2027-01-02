@@ -10,9 +10,10 @@ import json
 from pathlib import Path
 import sys
 import threading
+import time
 
-from PySide6.QtCore import QAbstractNativeEventFilter, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QIcon, QPixmap
+from PySide6.QtCore import QAbstractNativeEventFilter, QSize, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QDesktopServices, QIcon, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -41,7 +42,13 @@ from src.audio.processes import list_visible_apps
 from src.core.events import AppProfile, SubtitleEvent, write_json_atomic
 from src.core.pipeline import SubtitlePipeline
 from src.core.secrets import delete_api_key, get_api_key, save_api_key
-from src.translate.downloader import MODEL_CATALOG, download_gguf_model, download_llama_server
+from src.translate.downloader import (
+    MODEL_CATALOG,
+    asr_models_status,
+    download_asr_models,
+    download_gguf_model,
+    download_llama_server,
+)
 from src.translate.llm_client import OpenAICompatTranslator, fetch_models
 from src.translate.local_server import LocalLLMManager, discover_gguf_models
 from src.ui.icons import (
@@ -170,6 +177,8 @@ class ControlPanel(QMainWindow):
         # 若本地配置启用了本地模型，启动时自动拉起服务并切换 translator，保持状态机一致
         if bool(self.config.get("local_llm", {}).get("enabled", False)):
             self._start_local_llm()
+        # 首次运行时若缺少离线语音识别模型，自动切换到模型页并开始下载
+        QTimer.singleShot(300, self._maybe_auto_download_asr)
 
     def _register_global_hotkey(self) -> None:
         if sys.platform != "win32":
@@ -410,14 +419,32 @@ class ControlPanel(QMainWindow):
         lang_row = QHBoxLayout()
         lang_row.setSpacing(6)
         self.src_lang_combo = self._shrink_combo(QComboBox())
-        for code, label in [("auto", "自动检测"), ("ja", "日语"), ("en", "英语"), ("zh", "简体中文")]:
+        for code, label in [
+            ("auto", "自动检测"),
+            ("ja", "日语"),
+            ("en", "英语"),
+            ("zh", "简体中文"),
+            ("ko", "韩语"),
+            ("yue", "粤语"),
+        ]:
             self.src_lang_combo.addItem(label, code)
         self.swap_lang_btn = QPushButton("⇄")
         self.swap_lang_btn.setFixedWidth(40)
         self.swap_lang_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.swap_lang_btn.setToolTip("互换源语言与目标语言（左侧始终为源语言）")
         self.dst_lang_combo = self._shrink_combo(QComboBox())
-        for code, label in [("zh", "简体中文"), ("ja", "日语"), ("en", "英语")]:
+        for code, label in [
+            ("zh", "简体中文"),
+            ("zh-TW", "繁体中文"),
+            ("en", "英语"),
+            ("ja", "日语"),
+            ("ko", "韩语"),
+            ("yue", "粤语"),
+            ("fr", "法语"),
+            ("de", "德语"),
+            ("es", "西班牙语"),
+            ("ru", "俄语"),
+        ]:
             self.dst_lang_combo.addItem(label, code)
 
         src_idx = self.src_lang_combo.findData(self.active_profile.src_lang)
@@ -458,6 +485,32 @@ class ControlPanel(QMainWindow):
         app_row.addWidget(self.refresh_btn)
         form.addRow("适配软件：", app_row)
         root.addWidget(scene_group)
+
+        # Live audio level meter & silence hint (shown only while listening)
+        self.audio_meter_bar = QFrame()
+        self.audio_meter_bar.setObjectName("card")
+        m_lay = QHBoxLayout(self.audio_meter_bar)
+        m_lay.setContentsMargins(14, 8, 14, 8)
+        m_lay.setSpacing(10)
+        m_lbl = QLabel("输入音量")
+        m_lbl.setStyleSheet("color: #64748B; font-size: 12px;")
+        self.audio_level_prog = QProgressBar()
+        self.audio_level_prog.setRange(0, 100)
+        self.audio_level_prog.setValue(0)
+        self.audio_level_prog.setTextVisible(False)
+        self.audio_level_prog.setFixedHeight(6)
+        self.audio_level_prog.setFixedWidth(96)
+        self.audio_hint_label = QLabel("正在监听系统声音...")
+        self.audio_hint_label.setStyleSheet("color: #64748B; font-size: 12px;")
+        m_lay.addWidget(m_lbl)
+        m_lay.addWidget(self.audio_level_prog)
+        m_lay.addWidget(self.audio_hint_label, 1)
+        self.audio_meter_bar.setVisible(False)
+        root.addWidget(self.audio_meter_bar)
+
+        self._audio_meter_timer = QTimer(self)
+        self._audio_meter_timer.setInterval(120)
+        self._audio_meter_timer.timeout.connect(self._update_audio_meter)
 
         # Card 2: Overlay style & interaction
         style_group, style_lay, style_title_lbl = self._make_card("字幕外观与交互")
@@ -607,7 +660,43 @@ class ControlPanel(QMainWindow):
         root.setContentsMargins(16, 12, 16, 14)
         root.setSpacing(10)
 
-        # ---- Segmented mutually exclusive mode switcher ----
+        # ---- Section 1: 语音模型 ----
+        asr_sec = QLabel("语音模型")
+        asr_sec.setStyleSheet("color: #0F172A; font-size: 15px; font-weight: 700; padding-left: 2px;")
+        root.addWidget(asr_sec)
+
+        asr_card, asr_layout, _ = self._make_card("语音识别（VAD + SenseVoiceSmall）")
+        asr_layout.setSpacing(8)
+        asr_row = QHBoxLayout()
+        asr_row.setSpacing(8)
+        self.asr_status_label = QLabel("")
+        self.asr_status_label.setWordWrap(True)
+        self.btn_dl_asr = QPushButton("一键下载")
+        self.btn_dl_asr.setFixedWidth(84)
+        self.btn_dl_asr.setToolTip("下载 Silero VAD 与 SenseVoiceSmall INT8（约 230 MB，支持断点续传）")
+        self.btn_dl_asr.clicked.connect(self._on_click_dl_asr)
+        asr_row.addWidget(self.asr_status_label, 1)
+        asr_row.addWidget(self.btn_dl_asr)
+        btn_open_asr_dir = QPushButton("打开目录")
+        btn_open_asr_dir.setFixedWidth(74)
+        btn_open_asr_dir.setToolTip("打开 models/ 语音模型目录")
+        btn_open_asr_dir.clicked.connect(lambda: self._open_folder(self.root_dir / "models"))
+        asr_row.addWidget(btn_open_asr_dir)
+        asr_layout.addLayout(asr_row)
+
+        self.asr_progress = QProgressBar()
+        self.asr_progress.setRange(0, 0)
+        self.asr_progress.setFixedHeight(5)
+        self.asr_progress.setVisible(False)
+        asr_layout.addWidget(self.asr_progress)
+        root.addWidget(asr_card)
+        self._refresh_asr_status()
+
+        # ---- Section 2: 翻译模型 ----
+        trans_sec = QLabel("翻译模型")
+        trans_sec.setStyleSheet("color: #0F172A; font-size: 15px; font-weight: 700; padding-left: 2px; padding-top: 8px;")
+        root.addWidget(trans_sec)
+
         local_cfg = self.config.get("local_llm", {})
         use_local = bool(local_cfg.get("enabled", False))
 
@@ -707,8 +796,13 @@ class ControlPanel(QMainWindow):
         self.btn_local_action.setObjectName("ghostBtn")
         self.btn_local_action.setVisible(False)
         self.btn_local_action.clicked.connect(self._start_local_llm)
+        btn_open_llm_dir = QPushButton("打开模型目录")
+        btn_open_llm_dir.setObjectName("ghostBtn")
+        btn_open_llm_dir.setToolTip("打开 models/llm/ 目录，方便管理或清理 GGUF 模型")
+        btn_open_llm_dir.clicked.connect(lambda: self._open_folder(self.root_dir / "models" / "llm"))
         lstatus_row.addWidget(self.local_status_label, 1)
         lstatus_row.addWidget(self.btn_local_action)
+        lstatus_row.addWidget(btn_open_llm_dir)
         local_layout.addLayout(lstatus_row)
         self.backend_stack.addWidget(self.local_group)
 
@@ -982,6 +1076,8 @@ class ControlPanel(QMainWindow):
         self.src_lang_combo.blockSignals(True)
         self.dst_lang_combo.blockSignals(True)
         src_idx = self.src_lang_combo.findData(new_src)
+        if src_idx < 0:
+            src_idx = self.src_lang_combo.findData("auto")
         dst_idx = self.dst_lang_combo.findData(new_dst)
         if src_idx >= 0:
             self.src_lang_combo.setCurrentIndex(src_idx)
@@ -1026,11 +1122,62 @@ class ControlPanel(QMainWindow):
         self.pipeline.set_profile(effective)
         self._save_ui_prefs()
 
+    def _open_folder(self, path: Path) -> None:
+        path.mkdir(parents=True, exist_ok=True)
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(path.resolve())))
+
+    def _update_audio_meter(self) -> None:
+        level = float(getattr(self.pipeline, "audio_level", 0.0))
+        self.audio_level_prog.setValue(int(round(max(0.0, min(1.0, level)) * 100)))
+        last_sound = float(getattr(self.pipeline, "last_sound_mono", 0.0))
+        silent_sec = time.monotonic() - last_sound if last_sound > 0 else 0.0
+        if silent_sec >= 4.5:
+            self.audio_hint_label.setStyleSheet("color: #B45309; font-size: 12px;")
+            self.audio_hint_label.setText("未检测到系统声音输出，请检查播放设备或音量")
+        elif level >= 0.06:
+            self.audio_hint_label.setStyleSheet("color: #15803D; font-size: 12px;")
+            self.audio_hint_label.setText("已检测到声音输入")
+        else:
+            self.audio_hint_label.setStyleSheet("color: #64748B; font-size: 12px;")
+            self.audio_hint_label.setText("正在监听系统声音...")
+
+    def _resolve_local_path(self, raw: str) -> Path:
+        p = Path(raw)
+        return p if p.is_absolute() else (self.root_dir / p)
+
     def _toggle_running(self) -> None:
         if self.start_btn.text().strip() == "开始识别":
+            ready, missing = asr_models_status(self.root_dir / "models")
+            if not ready:
+                self.tab_api_btn.setChecked(True)
+                self.page_stack.setCurrentIndex(1)
+                self._append_log(f"[INFO] 尚未就绪语音识别模型（{', '.join(missing)}），已跳转至模型页。")
+                if not self._dl_busy:
+                    self._asr_auto_triggered = True
+                    self._on_click_dl_asr()
+                return
+            if self.radio_local.isChecked() and not self.local_llm.is_running():
+                srv = self._resolve_local_path(self.local_server_input.text().strip())
+                mdl = self._resolve_local_path(self.local_model_combo.currentText().strip())
+                self.tab_api_btn.setChecked(True)
+                self.page_stack.setCurrentIndex(1)
+                if not srv.exists():
+                    self.local_status_label.setStyleSheet("color: #B45309;")
+                    self.local_status_label.setText("未找到推理程序，请先点击上方推理程序右侧的「下载」按钮。")
+                    self._append_log("[INFO] 本地模式缺少 llama-server.exe，已引导至「下载」步骤。")
+                elif not mdl.exists():
+                    self.local_status_label.setStyleSheet("color: #B45309;")
+                    self.local_status_label.setText("未找到本地翻译模型，请在「在线获取」中选择模型并点击「一键下载」。")
+                    self._append_log("[INFO] 本地模式缺少 GGUF 模型，已引导至「一键下载」步骤。")
+                else:
+                    self.local_status_label.setStyleSheet("color: #B45309;")
+                    self.local_status_label.setText("本地模型尚未就绪，请等待启动完成或点击「重试」。")
+                return
             self.overlay.set_idle_message("等待电脑音频输入...", "正在监听系统声音")
             self.overlay.show()
             self.pipeline.start()
+            self.audio_meter_bar.setVisible(True)
+            self._audio_meter_timer.start()
             self.start_btn.setText(" 停止识别")
             self.start_btn.setIcon(make_stop_icon("#FFFFFF", 14))
             self.start_btn.setProperty("running", True)
@@ -1038,6 +1185,8 @@ class ControlPanel(QMainWindow):
             self.start_btn.style().polish(self.start_btn)
             self._set_status_pill("正在监听", "running")
         else:
+            self._audio_meter_timer.stop()
+            self.audio_meter_bar.setVisible(False)
             self.start_btn.setEnabled(False)
             self.start_btn.setText(" 正在停止...")
             self._set_status_pill("正在停止", "idle")
@@ -1063,7 +1212,7 @@ class ControlPanel(QMainWindow):
 
     def _prompt_save_log_on_stop(self) -> None:
         has_history = bool(self.pipeline.history)
-        has_log_text = bool(self.log_box.toPlainText().strip())
+        has_log_text = not self.log_box.document().isEmpty()
         if not has_history and not has_log_text:
             return
         reply = QMessageBox.question(
@@ -1267,20 +1416,94 @@ class ControlPanel(QMainWindow):
         else:
             self._stop_local_llm()
 
+    def _refresh_asr_status(self) -> None:
+        ready, missing = asr_models_status(self.root_dir / "models")
+        if ready:
+            self.asr_status_label.setStyleSheet("color: #15803D;")
+            self.asr_status_label.setText("● 已就绪，可离线识别中 / 日 / 英 / 粤 / 韩语音。")
+            self.btn_dl_asr.setVisible(False)
+            if hasattr(self, "start_btn"):
+                self.start_btn.setToolTip("开始实时字幕识别")
+        else:
+            self.asr_status_label.setStyleSheet("color: #64748B;")
+            self.asr_status_label.setText(f"未下载完整（缺少 {', '.join(missing)}，合计约 230 MB）。")
+            self.btn_dl_asr.setText("一键下载")
+            self.btn_dl_asr.setEnabled(True)
+            self.btn_dl_asr.setVisible(True)
+            if hasattr(self, "start_btn"):
+                self.start_btn.setToolTip("请先下载离线语音识别模型（约 230 MB）")
+
     def _set_dl_busy(self, busy: bool, kind: str = "") -> None:
         self._dl_busy = busy
-        self.btn_dl_llama.setEnabled(not busy)
-        self.dl_preset_combo.setEnabled(not busy)
-        if busy:
+        self._dl_kind = kind if busy else ""
+        if busy and kind == "asr":
+            self.btn_dl_llama.setEnabled(False)
+            self.btn_dl_model.setEnabled(False)
+            self.dl_preset_combo.setEnabled(False)
+            self.btn_dl_asr.setVisible(True)
+            self.btn_dl_asr.setText("取消")
+            self.btn_dl_asr.setEnabled(True)
+            self.asr_progress.setVisible(True)
+            self.asr_progress.setRange(0, 0)
+            self.start_btn.setToolTip("正在下载语音识别模型，完成后即可开始识别")
+            if self.start_btn.text().strip() == "开始识别":
+                self._set_status_pill("下载语音模型", "starting")
+        elif busy:
+            self.btn_dl_asr.setEnabled(False)
+            self.btn_dl_llama.setEnabled(not busy)
+            self.dl_preset_combo.setEnabled(not busy)
             self.btn_dl_model.setText("取消")
             self.btn_dl_model.setEnabled(True)
             self.local_progress.setVisible(True)
             self.local_progress.setRange(0, 0)
             self.btn_local_action.setVisible(False)
         else:
+            self.btn_dl_llama.setEnabled(True)
+            self.dl_preset_combo.setEnabled(True)
             self.btn_dl_model.setText("一键下载")
             self.btn_dl_model.setEnabled(True)
             self.local_progress.setVisible(False)
+            self.asr_progress.setVisible(False)
+            self._refresh_asr_status()
+            if self.start_btn.text().strip() == "开始识别":
+                if self.local_llm.is_running():
+                    self._set_status_pill("本地就绪", "local")
+                else:
+                    self._set_status_pill("待机", "idle")
+
+    def _maybe_auto_download_asr(self) -> None:
+        ready, missing = asr_models_status(self.root_dir / "models")
+        if ready or self._dl_busy:
+            return
+        self._asr_auto_triggered = True
+        self.tab_api_btn.setChecked(True)
+        self.page_stack.setCurrentIndex(1)
+        self._append_log(f"[INFO] 检测到缺少语音识别模型（{', '.join(missing)}），开始自动下载...")
+        self._on_click_dl_asr()
+
+    def _on_click_dl_asr(self) -> None:
+        if self._dl_busy:
+            if getattr(self, "_dl_kind", "") == "asr":
+                self._dl_cancel.set()
+                self.asr_status_label.setText("正在取消下载...")
+            return
+        self._dl_cancel.clear()
+        self._set_dl_busy(True, "asr")
+        self.asr_status_label.setStyleSheet("color: #475569;")
+        self.asr_status_label.setText("准备下载语音识别模型（约 230 MB）...")
+
+        def _worker() -> None:
+            try:
+                sv_dir = download_asr_models(
+                    models_dir=self.root_dir / "models",
+                    on_progress=lambda d, t, msg: self.dl_progress_signal.emit(d, t, msg),
+                    cancel_event=self._dl_cancel,
+                )
+                self.dl_done_signal.emit(True, "asr", str(sv_dir))
+            except Exception as exc:
+                self.dl_done_signal.emit(False, "asr", str(exc))
+
+        threading.Thread(target=_worker, daemon=True).start()
 
     def _on_click_dl_llama(self) -> None:
         if self._dl_busy:
@@ -1331,6 +1554,14 @@ class ControlPanel(QMainWindow):
         threading.Thread(target=_worker, daemon=True).start()
 
     def _on_dl_progress(self, done: int, total: int, msg: str) -> None:
+        if getattr(self, "_dl_kind", "") == "asr":
+            if total > 0:
+                self.asr_progress.setRange(0, 100)
+                self.asr_progress.setValue(min(100, int(done * 100 / total)))
+            else:
+                self.asr_progress.setRange(0, 0)
+            self.asr_status_label.setText(msg)
+            return
         if total > 0:
             self.local_progress.setRange(0, 100)
             self.local_progress.setValue(min(100, int(done * 100 / total)))
@@ -1340,6 +1571,24 @@ class ControlPanel(QMainWindow):
 
     def _on_dl_done(self, ok: bool, kind: str, payload: str) -> None:
         self._set_dl_busy(False, kind)
+        if kind == "asr":
+            auto_triggered = bool(getattr(self, "_asr_auto_triggered", False))
+            self._asr_auto_triggered = False
+            if not ok:
+                if "取消" in payload:
+                    self.asr_status_label.setStyleSheet("color: #64748B;")
+                    self.asr_status_label.setText("已取消下载，点击「一键下载」可断点续传。")
+                    self._append_log("[INFO] 已取消语音识别模型下载。")
+                else:
+                    self.asr_status_label.setStyleSheet("color: #B91C1C;")
+                    self.asr_status_label.setText(f"下载失败：{payload}")
+                    self._append_log(f"[ERR] 语音识别模型下载失败: {payload}")
+                return
+            self._append_log(f"[OK] 语音识别模型已就绪: {payload}")
+            if auto_triggered:
+                self.tab_main_btn.setChecked(True)
+                self.page_stack.setCurrentIndex(0)
+            return
         if not ok:
             self.local_status_label.setStyleSheet("color: #B91C1C;")
             self.local_status_label.setText(f"下载失败：{payload}")

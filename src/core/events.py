@@ -16,7 +16,7 @@ def write_json_atomic(path: Path, data: dict[str, Any]) -> None:
     tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
     os.replace(tmp, path)
 
-LangCode = Literal["auto", "zh", "ja", "en"]
+LangCode = Literal["auto", "zh", "zh-TW", "ja", "en", "ko", "yue", "fr", "de", "es", "ru"]
 SubtitleStatus = Literal["draft", "translating", "final", "error"]
 
 

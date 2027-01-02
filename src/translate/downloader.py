@@ -256,3 +256,87 @@ def download_llama_server(
     if not exe.exists():
         raise RuntimeError("解压完成但未找到 llama-server.exe")
     return exe
+
+
+ASR_SILERO_URL = (
+    "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx"
+)
+ASR_SENSEVOICE_DIRNAME = "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17"
+ASR_SENSEVOICE_BASES: tuple[str, ...] = (
+    f"https://huggingface.co/csukuangfj/{ASR_SENSEVOICE_DIRNAME}/resolve/main",
+    f"https://hf-mirror.com/csukuangfj/{ASR_SENSEVOICE_DIRNAME}/resolve/main",
+)
+
+
+def asr_models_status(models_dir: Path) -> tuple[bool, list[str]]:
+    """Return (ready, missing_items) for Silero VAD and SenseVoiceSmall INT8."""
+    sv_dir = models_dir / ASR_SENSEVOICE_DIRNAME
+    checks = (
+        ("silero_vad.onnx", models_dir / "silero_vad.onnx"),
+        ("tokens.txt", sv_dir / "tokens.txt"),
+        ("model.int8.onnx", sv_dir / "model.int8.onnx"),
+    )
+    missing = [name for name, path in checks if not (path.exists() and path.stat().st_size > 0)]
+    return (len(missing) == 0), missing
+
+
+def _download_with_mirrors(
+    urls: tuple[str, ...],
+    dest: Path,
+    label: str,
+    on_progress: ProgressCallback | None = None,
+    cancel_event: threading.Event | None = None,
+) -> Path:
+    last_err: Exception | None = None
+    for url in urls:
+        if cancel_event is not None and cancel_event.is_set():
+            raise RuntimeError("已取消下载")
+        try:
+            return _stream_download(url, dest, label, on_progress=on_progress, cancel_event=cancel_event)
+        except Exception as exc:
+            if cancel_event is not None and cancel_event.is_set():
+                raise RuntimeError("已取消下载") from exc
+            last_err = exc
+    raise RuntimeError(f"下载失败（{label}）：{last_err or '未知原因'}")
+
+
+def download_asr_models(
+    models_dir: Path,
+    on_progress: ProgressCallback | None = None,
+    cancel_event: threading.Event | None = None,
+) -> Path:
+    """Download Silero VAD (~630 KB) and SenseVoiceSmall INT8 (~228 MB) into models_dir."""
+    models_dir.mkdir(parents=True, exist_ok=True)
+    sv_dir = models_dir / ASR_SENSEVOICE_DIRNAME
+
+    vad_dest = models_dir / "silero_vad.onnx"
+    if not (vad_dest.exists() and vad_dest.stat().st_size > 0):
+        _stream_download(
+            ASR_SILERO_URL,
+            vad_dest,
+            "silero_vad.onnx",
+            on_progress=on_progress,
+            cancel_event=cancel_event,
+        )
+
+    tokens_dest = sv_dir / "tokens.txt"
+    if not (tokens_dest.exists() and tokens_dest.stat().st_size > 0):
+        _download_with_mirrors(
+            tuple(f"{base}/tokens.txt" for base in ASR_SENSEVOICE_BASES),
+            tokens_dest,
+            "tokens.txt",
+            on_progress=on_progress,
+            cancel_event=cancel_event,
+        )
+
+    model_dest = sv_dir / "model.int8.onnx"
+    if not (model_dest.exists() and model_dest.stat().st_size > 0):
+        _download_with_mirrors(
+            tuple(f"{base}/model.int8.onnx" for base in ASR_SENSEVOICE_BASES),
+            model_dest,
+            "model.int8.onnx",
+            on_progress=on_progress,
+            cancel_event=cancel_event,
+        )
+
+    return sv_dir

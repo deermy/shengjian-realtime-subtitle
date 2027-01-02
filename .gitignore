@@ -10,3 +10,4 @@ exports/
 *.tmp
 .env
 config/app_config.local.json
+logs/

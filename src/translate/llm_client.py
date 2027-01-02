@@ -14,8 +14,15 @@ from src.translate.base import Translator
 _LANG_NAMES = {
     "auto": "自动检测",
     "zh": "简体中文",
+    "zh-TW": "繁体中文",
     "ja": "日语",
     "en": "英语",
+    "ko": "韩语",
+    "yue": "粤语",
+    "fr": "法语",
+    "de": "德语",
+    "es": "西班牙语",
+    "ru": "俄语",
 }
 
 

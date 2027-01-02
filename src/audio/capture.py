@@ -8,25 +8,49 @@ import numpy as np
 
 
 class _LinearResampler:
-    """Caches linspace grids for repeated fixed-size audio chunks."""
+    """Anti-aliased resampler (cached windowed-sinc low-pass FIR + linear interp)."""
 
-    def __init__(self) -> None:
-        self._cache: dict[tuple[int, int, int], tuple[np.ndarray, np.ndarray]] = {}
+    def __init__(self, fir_taps: int = 25) -> None:
+        self._fir_taps = fir_taps if fir_taps % 2 == 1 else fir_taps + 1
+        self._grid_cache: dict[tuple[int, int, int], tuple[np.ndarray, np.ndarray]] = {}
+        self._fir_cache: dict[tuple[int, int], np.ndarray] = {}
+
+    def _get_fir(self, src_rate: int, dst_rate: int) -> np.ndarray:
+        key = (src_rate, dst_rate)
+        fir = self._fir_cache.get(key)
+        if fir is None:
+            # 截止频率略低于目标奈奎斯特频率（0.45 * dst_rate），抑制混叠噪声
+            fc = 0.45 * (dst_rate / src_rate)
+            half = (self._fir_taps - 1) / 2.0
+            n = np.arange(self._fir_taps, dtype=np.float64) - half
+            h = 2.0 * fc * np.sinc(2.0 * fc * n) * np.hamming(self._fir_taps)
+            h /= np.sum(h)
+            fir = h.astype(np.float32)
+            if len(self._fir_cache) < 8:
+                self._fir_cache[key] = fir
+        return fir
 
     def resample(self, audio: np.ndarray, src_rate: int, dst_rate: int) -> np.ndarray:
         if src_rate == dst_rate or audio.size == 0:
             return audio
-        key = (audio.size, src_rate, dst_rate)
-        grid = self._cache.get(key)
+        work = audio.astype(np.float32, copy=False)
+        if src_rate > dst_rate and work.size >= self._fir_taps:
+            fir = self._get_fir(src_rate, dst_rate)
+            pad = self._fir_taps // 2
+            padded = np.pad(work, (pad, pad), mode="edge")
+            work = np.convolve(padded, fir, mode="valid").astype(np.float32, copy=False)
+
+        key = (work.size, src_rate, dst_rate)
+        grid = self._grid_cache.get(key)
         if grid is None:
-            new_len = max(1, int(round(audio.size * (dst_rate / src_rate))))
-            x_old = np.linspace(0.0, 1.0, num=audio.size, endpoint=False, dtype=np.float64)
+            new_len = max(1, int(round(work.size * (dst_rate / src_rate))))
+            x_old = np.linspace(0.0, 1.0, num=work.size, endpoint=False, dtype=np.float64)
             x_new = np.linspace(0.0, 1.0, num=new_len, endpoint=False, dtype=np.float64)
             grid = (x_old, x_new)
-            if len(self._cache) < 8:
-                self._cache[key] = grid
+            if len(self._grid_cache) < 8:
+                self._grid_cache[key] = grid
         x_old, x_new = grid
-        return np.interp(x_new, x_old, audio).astype(np.float32)
+        return np.interp(x_new, x_old, work).astype(np.float32)
 
 
 class LoopbackCapture:

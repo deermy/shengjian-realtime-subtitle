@@ -55,6 +55,12 @@ class TestCoreHelpers(unittest.TestCase):
         self.assertEqual(out1.shape, (480,))
         self.assertTrue(np.allclose(out1, out2))
 
+        # Anti-aliasing check: 14 kHz tone at 48 kHz should be strongly attenuated at 16 kHz
+        t = np.arange(1440, dtype=np.float32) / 48000.0
+        hf = np.sin(2 * np.pi * 14000.0 * t).astype(np.float32)
+        hf_out = rs.resample(hf, 48000, 16000)
+        self.assertLess(float(np.sqrt(np.mean(hf_out * hf_out))), 0.05)
+
         cap = LoopbackCapture(on_frame=lambda _: None)
         cap._ring_append(out1)
         cap._ring_append(out2)

@@ -129,6 +129,12 @@ class SubtitlePipeline:
     def _enqueue_audio(self, frame: np.ndarray) -> None:
         if not self._running:
             return
+        if frame.size > 0:
+            rms = float(np.sqrt(np.mean(frame * frame)))
+            level = min(1.0, rms * 10.0)
+            self.audio_level = level
+            if rms >= 0.003:
+                self.last_sound_mono = time.monotonic()
         if self._audio_queue.full():
             try:
                 self._audio_queue.get_nowait()
@@ -150,6 +156,8 @@ class SubtitlePipeline:
     def start(self) -> None:
         if self._running:
             return
+        self.audio_level = 0.0
+        self.last_sound_mono = time.monotonic()
         self._running = True
         self._threads = [
             threading.Thread(target=self._vad_worker, name="VadWorker", daemon=True),
@@ -177,6 +185,7 @@ class SubtitlePipeline:
             threads = list(self._threads)
             self._threads.clear()
         self._capture.stop()
+        self.audio_level = 0.0
         # 按流水线顺序依次排空并发送哨兵，确保 VAD flush 的尾句不会被提前退出丢掉
         for t in threads:
             t.join(timeout=3.0)

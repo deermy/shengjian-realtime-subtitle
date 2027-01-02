@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import argparse
+from datetime import datetime
 from pathlib import Path
 import sys
 import time
+import traceback
 
 from src.core.events import SubtitleEvent, load_json_config, load_profiles
 from src.core.secrets import get_api_key
@@ -15,6 +17,54 @@ ROOT = Path(__file__).resolve().parent
 CONFIG_PATH = ROOT / "config" / "app_config.json"
 LOCAL_CONFIG_PATH = ROOT / "config" / "app_config.local.json"
 PROFILES_DIR = ROOT / "config" / "profiles"
+ERROR_LOG_PATH = ROOT / "logs" / "error.log"
+
+
+def _write_error_log(exc_type, exc_value, exc_tb) -> str:
+    detail = "".join(traceback.format_exception(exc_type, exc_value, exc_tb))
+    stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    try:
+        ERROR_LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
+        with open(ERROR_LOG_PATH, "a", encoding="utf-8") as f:
+            f.write(f"\n=== {stamp} ===\n{detail}\n")
+    except Exception:
+        pass
+    return detail
+
+
+def _show_fatal_dialog(detail: str) -> None:
+    try:
+        from PySide6.QtWidgets import QApplication, QMessageBox
+
+        app = QApplication.instance()
+        owns_app = False
+        if app is None:
+            app = QApplication(sys.argv)
+            owns_app = True
+        summary = detail.strip().splitlines()[-1] if detail.strip() else "未知错误"
+        QMessageBox.critical(
+            None,
+            "声笺 启动失败",
+            f"程序运行遇到未处理错误：\n{summary}\n\n详细日志已保存至：\n{ERROR_LOG_PATH}",
+        )
+        if owns_app:
+            app.quit()
+    except Exception:
+        pass
+
+
+def _install_crash_handler() -> None:
+    def _hook(exc_type, exc_value, exc_tb) -> None:
+        if issubclass(exc_type, KeyboardInterrupt):
+            sys.__excepthook__(exc_type, exc_value, exc_tb)
+            return
+        detail = _write_error_log(exc_type, exc_value, exc_tb)
+        if "--cli" not in sys.argv and "--test-api" not in sys.argv:
+            _show_fatal_dialog(detail)
+        else:
+            sys.__excepthook__(exc_type, exc_value, exc_tb)
+
+    sys.excepthook = _hook
 
 
 def _make_translator(config: dict) -> OpenAICompatTranslator:
@@ -165,4 +215,5 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    _install_crash_handler()
     raise SystemExit(main())
