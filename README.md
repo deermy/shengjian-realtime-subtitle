@@ -23,10 +23,10 @@
 
 ## 下载与使用
 
-前往 [GitHub Releases](https://github.com/deermy/shengjian-realtime-subtitle/releases) 获取最新版本（`v1.0.2`）：
+前往 [GitHub Releases](https://github.com/deermy/shengjian-realtime-subtitle/releases) 获取最新版本（`v1.0.3`）：
 
-- **安装包（推荐）**：下载 **`ShengJian-v1.0.2-win-x64-Setup.exe`**，免管理员权限安装（默认勾选「创建桌面快捷方式」），无需 Python 环境。
-- **便携版（免安装）**：下载 **`ShengJian-v1.0.2-win-x64.zip`**，完整解压后双击 **`声笺.exe`** 即可运行。
+- **安装包（推荐）**：下载 **`ShengJian-v1.0.3-win-x64-Setup.exe`**，免管理员权限安装（默认勾选「创建桌面快捷方式」），无需 Python 环境。
+- **便携版（免安装）**：下载 **`ShengJian-v1.0.3-win-x64.zip`**，完整解压后双击 **`声笺.exe`** 即可运行。
 - **源码运行**：需 Python 3.10+，双击 **`start.bat`**（自动检测并提示补齐依赖）；可双击 **`创建桌面快捷方式.bat`** 生成桌面入口。
 
 > 若遇 Windows SmartScreen 提示，点击「更多信息 → 仍要运行」；便携版若无法启动，右键 `.zip`「属性 → 勾选解除锁定」后重新解压。

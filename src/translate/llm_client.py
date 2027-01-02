@@ -99,8 +99,9 @@ class OpenAICompatTranslator(Translator):
     def _build_client(self) -> httpx.Client:
         headers = {
             "Content-Type": "application/json",
-            "x-opencode-session": self._session_id,
         }
+        if "opencode.ai" in self.base_url.lower():
+            headers["x-opencode-session"] = self._session_id
         if self.api_key:
             headers["Authorization"] = f"Bearer {self.api_key}"
         return httpx.Client(
@@ -183,7 +184,7 @@ class OpenAICompatTranslator(Translator):
                 "stream": use_stream,
             }
             is_local = "127.0.0.1" in url or "localhost" in url
-            if self.reasoning_effort and not (is_local and self.reasoning_effort in ("none", "off")):
+            if self.reasoning_effort and not is_local:
                 payload["reasoning_effort"] = self.reasoning_effort
             try:
                 if use_stream:

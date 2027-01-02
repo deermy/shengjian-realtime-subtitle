@@ -12,6 +12,7 @@ import json
 from pathlib import Path
 import shutil
 import threading
+import time
 import urllib.request
 import zipfile
 
@@ -92,6 +93,7 @@ def _stream_download(
                 mode = "wb"
                 done = 0
 
+            last_report = 0.0
             with open(part, mode) as f:
                 while True:
                     if cancel_event is not None and cancel_event.is_set():
@@ -102,12 +104,16 @@ def _stream_download(
                     f.write(chunk)
                     done += len(chunk)
                     if on_progress is not None:
-                        mb_d = done / (1024 * 1024)
-                        if total > 0:
-                            mb_t = total / (1024 * 1024)
-                            on_progress(done, total, f"正在下载 {label}：{mb_d:.1f} / {mb_t:.1f} MB")
-                        else:
-                            on_progress(done, 0, f"正在下载 {label}：{mb_d:.1f} MB")
+                        now = time.monotonic()
+                        is_done = total > 0 and done >= total
+                        if is_done or (now - last_report) >= 0.09:
+                            last_report = now
+                            mb_d = done / (1024 * 1024)
+                            if total > 0:
+                                mb_t = total / (1024 * 1024)
+                                on_progress(done, total, f"正在下载 {label}：{mb_d:.1f} / {mb_t:.1f} MB")
+                            else:
+                                on_progress(done, 0, f"正在下载 {label}：{mb_d:.1f} MB")
     except Exception:
         # 保留 .part 文件以便下次断点续传
         raise
@@ -208,16 +214,52 @@ def download_gguf_model(
 
 
 def _find_llama_release_zip(variant: str = "vulkan") -> tuple[str, str]:
-    """Query latest ggml-org/llama.cpp releases for Windows x64 zip."""
-    rels = _http_get_json("https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=10", timeout=15.0)
-    if not isinstance(rels, list):
-        raise RuntimeError("GitHub API 返回异常")
+    """Query latest ggml-org/llama.cpp releases for Windows x64 zip (with API-limit HTML fallback)."""
+    import re
+
     needle = f"bin-win-{variant}-x64.zip"
-    for rel in rels:
-        for asset in rel.get("assets") or []:
-            name = str(asset.get("name") or "")
-            if name.lower().endswith(needle):
-                return name, str(asset["browser_download_url"])
+    try:
+        rels = _http_get_json("https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=10", timeout=15.0)
+        if isinstance(rels, list):
+            for rel in rels:
+                for asset in rel.get("assets") or []:
+                    name = str(asset.get("name") or "")
+                    if name.lower().endswith(needle):
+                        return name, str(asset["browser_download_url"])
+    except Exception:
+        pass
+
+    # Fallback: GitHub releases HTML (no REST API rate limit)
+    tags: list[str] = []
+    req = urllib.request.Request(
+        "https://github.com/ggml-org/llama.cpp/releases.atom",
+        headers={"User-Agent": _UA},
+    )
+    with urllib.request.urlopen(req, timeout=15.0) as resp:
+        atom = resp.read().decode("utf-8", errors="ignore")
+    tags = re.findall(r"/releases/tag/([A-Za-z0-9._-]+)", atom)
+    seen: set[str] = set()
+    for tag in tags:
+        if tag in seen:
+            continue
+        seen.add(tag)
+        if len(seen) > 8:
+            break
+        exp_url = f"https://github.com/ggml-org/llama.cpp/releases/expanded_assets/{tag}"
+        try:
+            r2 = urllib.request.Request(exp_url, headers={"User-Agent": _UA})
+            with urllib.request.urlopen(r2, timeout=12.0) as resp2:
+                html = resp2.read().decode("utf-8", errors="ignore")
+            m = re.search(
+                rf'href="(/ggml-org/llama\.cpp/releases/download/[^"]*{re.escape(needle)})"',
+                html,
+                flags=re.IGNORECASE,
+            )
+            if m:
+                dl_url = "https://github.com" + m.group(1)
+                return Path(dl_url).name, dl_url
+        except Exception:
+            continue
     raise RuntimeError(f"未在最近发布中找到 Windows x64 ({variant}) 构建包")
 
 

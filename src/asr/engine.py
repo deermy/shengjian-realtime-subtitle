@@ -39,7 +39,11 @@ def _is_noise_or_hallucination(text: str) -> bool:
     norm = _PUNCT_STRIP_RE.sub("", text).lower()
     if not norm:
         return True
-    return any(pat in norm or pat in text.lower() for pat in _HALLUCINATION_PATTERNS)
+    for pat in _HALLUCINATION_PATTERNS:
+        pat_norm = _PUNCT_STRIP_RE.sub("", pat).lower()
+        if pat_norm and pat_norm in norm and len(norm) <= len(pat_norm) + 4:
+            return True
+    return False
 
 
 def _normalize_audio(

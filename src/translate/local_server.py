@@ -174,6 +174,8 @@ class LocalLLMManager:
                 str(int(ctx_size)),
                 "-ngl",
                 str(int(n_gpu_layers)),
+                "-np",
+                "1",
                 "--no-webui",
             ]
 

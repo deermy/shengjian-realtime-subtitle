@@ -189,3 +189,19 @@ def make_refresh_icon(color: str = "#475569", size: int = 14) -> QIcon:
     p.drawLine(int(px * 0.72), int(px * 0.18), int(px * 0.74), int(px * 0.36))
     p.drawLine(int(px * 0.56), int(px * 0.36), int(px * 0.74), int(px * 0.36))
     return _finish(pm, p)
+
+
+def make_win_icon(kind: str, color: str = "#475569", size: int = 12) -> QIcon:
+    """Uniform 2x HiDPI window control glyphs ('min', 'max', 'close')."""
+    pm, p, px = _canvas(size)
+    pen = QPen(QColor(color), 2.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+    p.setPen(pen)
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    if kind == "min":
+        p.drawLine(QPointF(px * 0.16, px * 0.52), QPointF(px * 0.84, px * 0.52))
+    elif kind == "max":
+        p.drawRoundedRect(int(px * 0.18), int(px * 0.18), int(px * 0.64), int(px * 0.64), 3.0, 3.0)
+    elif kind == "close":
+        p.drawLine(QPointF(px * 0.20, px * 0.20), QPointF(px * 0.80, px * 0.80))
+        p.drawLine(QPointF(px * 0.80, px * 0.20), QPointF(px * 0.20, px * 0.80))
+    return _finish(pm, p)

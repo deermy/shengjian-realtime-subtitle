@@ -12,7 +12,7 @@ import sys
 import threading
 import time
 
-from PySide6.QtCore import QAbstractNativeEventFilter, QSize, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QAbstractNativeEventFilter, QEvent, QObject, QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QIcon, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
@@ -58,6 +58,7 @@ from src.ui.icons import (
     make_play_icon,
     make_refresh_icon,
     make_stop_icon,
+    make_win_icon,
 )
 from src.ui.overlay import SubtitleOverlay
 from src.ui.theme import PANEL_QSS
@@ -100,6 +101,119 @@ class _GlobalHotkeyFilter(QAbstractNativeEventFilter):
         except Exception:
             pass
         return False, 0
+
+
+class _EdgeResizeFilter(QObject):
+    """Enables native 8-way edge/corner resizing for a frameless QMainWindow."""
+
+    _MARGIN = 6
+
+    def __init__(self, win: QMainWindow) -> None:
+        super().__init__(win)
+        self._win = win
+        self._has_resize_cursor = False
+
+    def _hit_edges(self, global_pos) -> Qt.Edge:
+        if self._win.isMaximized() or self._win.isFullScreen():
+            return Qt.Edge(0)
+        pos = self._win.mapFromGlobal(global_pos)
+        w = self._win.width()
+        h = self._win.height()
+        m = self._MARGIN
+        if pos.x() < -2 or pos.x() > w + 2 or pos.y() < -2 or pos.y() > h + 2:
+            return Qt.Edge(0)
+        edges = Qt.Edge(0)
+        if pos.x() <= m:
+            edges |= Qt.Edge.LeftEdge
+        elif pos.x() >= w - m:
+            edges |= Qt.Edge.RightEdge
+        if pos.y() <= m:
+            edges |= Qt.Edge.TopEdge
+        elif pos.y() >= h - m:
+            edges |= Qt.Edge.BottomEdge
+        return edges
+
+    @staticmethod
+    def _cursor_for(edges: Qt.Edge):
+        if edges in (Qt.Edge.LeftEdge | Qt.Edge.TopEdge, Qt.Edge.RightEdge | Qt.Edge.BottomEdge):
+            return Qt.CursorShape.SizeFDiagCursor
+        if edges in (Qt.Edge.RightEdge | Qt.Edge.TopEdge, Qt.Edge.LeftEdge | Qt.Edge.BottomEdge):
+            return Qt.CursorShape.SizeBDiagCursor
+        if edges & (Qt.Edge.LeftEdge | Qt.Edge.RightEdge):
+            return Qt.CursorShape.SizeHorCursor
+        if edges & (Qt.Edge.TopEdge | Qt.Edge.BottomEdge):
+            return Qt.CursorShape.SizeVerCursor
+        return None
+
+    def eventFilter(self, obj, event) -> bool:  # noqa: N802
+        etype = event.type()
+        if etype == QEvent.Type.MouseMove:
+            if event.buttons() != Qt.MouseButton.NoButton:
+                return False
+            if not obj.isWidgetType() or obj.window() is not self._win:
+                return False
+            edges = self._hit_edges(event.globalPosition().toPoint())
+            if not edges:
+                if self._has_resize_cursor:
+                    self._win.unsetCursor()
+                    self._has_resize_cursor = False
+                return False
+            cur = self._cursor_for(edges)
+            if cur is not None:
+                self._win.setCursor(cur)
+                self._has_resize_cursor = True
+        elif etype == QEvent.Type.MouseButtonPress and event.button() == Qt.MouseButton.LeftButton:
+            if not obj.isWidgetType() or obj.window() is not self._win:
+                return False
+            edges = self._hit_edges(event.globalPosition().toPoint())
+            if edges:
+                handle = self._win.windowHandle()
+                if handle is not None and hasattr(handle, "startSystemResize"):
+                    handle.startSystemResize(edges)
+                    return True
+        return False
+
+
+class _DragHeader(QWidget):
+    """Frameless title bar supporting native window dragging and double-click maximize."""
+
+    def __init__(self, parent_window: QMainWindow) -> None:
+        super().__init__(parent_window)
+        self._win = parent_window
+        self._drag_offset = None
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton:
+            handle = self._win.windowHandle()
+            if handle is not None and hasattr(handle, "startSystemMove"):
+                if handle.startSystemMove():
+                    event.accept()
+                    return
+            self._drag_offset = event.globalPosition().toPoint() - self._win.frameGeometry().topLeft()
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:  # noqa: N802
+        if self._drag_offset is not None and (event.buttons() & Qt.MouseButton.LeftButton):
+            self._win.move(event.globalPosition().toPoint() - self._drag_offset)
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802
+        self._drag_offset = None
+        super().mouseReleaseEvent(event)
+
+    def mouseDoubleClickEvent(self, event) -> None:  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton:
+            if self._win.isMaximized():
+                self._win.showNormal()
+            else:
+                self._win.showMaximized()
+            event.accept()
+            return
+        super().mouseDoubleClickEvent(event)
 
 
 class ControlPanel(QMainWindow):
@@ -147,6 +261,14 @@ class ControlPanel(QMainWindow):
         self._dl_busy = False
 
         self.setWindowTitle("声笺 · 实时多语种字幕")
+        self.setWindowFlags(
+            Qt.WindowType.Window
+            | Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.WindowSystemMenuHint
+            | Qt.WindowType.WindowMinimizeButtonHint
+            | Qt.WindowType.WindowMaximizeButtonHint
+        )
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         icon_path = Path(__file__).resolve().parent / "app.ico"
         if icon_path.exists():
             self.setWindowIcon(QIcon(str(icon_path)))
@@ -164,6 +286,10 @@ class ControlPanel(QMainWindow):
         self.dl_done_signal.connect(self._on_dl_done)
 
         self._build_ui()
+        self._edge_resize_filter = _EdgeResizeFilter(self)
+        app_inst = QApplication.instance()
+        if app_inst is not None:
+            app_inst.installEventFilter(self._edge_resize_filter)
         self.overlay._on_geometry_changed = lambda _geo: self._save_ui_prefs()
         self.overlay._on_lock_requested = lambda locked: self.click_through_cb.setChecked(locked)
         self.overlay._on_close_requested = self._on_overlay_closed_by_user
@@ -238,15 +364,20 @@ class ControlPanel(QMainWindow):
     def _build_ui(self) -> None:
         container = QWidget()
         container.setObjectName("rootPage")
+        container.setStyleSheet(
+            "QWidget#rootPage { background: #F4F6FA; border: 1px solid #CBD5E1; border-radius: 12px; }"
+            "QWidget#headerBar { background: #FFFFFF; border-top-left-radius: 11px; border-top-right-radius: 11px; border-bottom: 1px solid #EEF2F7; }"
+            "QWidget#bottomBar { background: #FFFFFF; border-bottom-left-radius: 11px; border-bottom-right-radius: 11px; border-top: 1px solid #E2E8F0; }"
+        )
         outer = QVBoxLayout(container)
-        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setContentsMargins(1, 1, 1, 1)
         outer.setSpacing(0)
 
-        # Clean header bar with brand wave mark and live breathing status pill
-        header = QWidget()
+        # Frameless header bar (replaces native OS title bar — draggable + window buttons)
+        header = _DragHeader(self)
         header.setObjectName("headerBar")
         h_layout = QHBoxLayout(header)
-        h_layout.setContentsMargins(18, 12, 18, 12)
+        h_layout.setContentsMargins(16, 10, 8, 10)
         h_layout.setSpacing(10)
 
         brand_icon = QLabel()
@@ -280,6 +411,47 @@ class ControlPanel(QMainWindow):
         pill_lay.addWidget(self._status_dot)
         pill_lay.addWidget(self.status_pill)
         h_layout.addWidget(pill_wrap)
+        h_layout.addSpacing(8)
+
+        _win_btn_qss = (
+            "QPushButton { background: transparent; border: none; border-radius: 6px; "
+            "padding: 0px; margin: 0px; min-height: 0px; min-width: 0px; }"
+            "QPushButton:hover { background: #E2E8F0; }"
+        )
+        _close_btn_qss = (
+            "QPushButton { background: transparent; border: none; border-radius: 6px; "
+            "padding: 0px; margin: 0px; min-height: 0px; min-width: 0px; }"
+            "QPushButton:hover { background: #DC2626; }"
+        )
+        btn_min = QPushButton("")
+        btn_min.setIcon(make_win_icon("min", "#475569", 12))
+        btn_min.setIconSize(QSize(12, 12))
+        btn_min.setFixedSize(34, 28)
+        btn_min.setStyleSheet(_win_btn_qss)
+        btn_min.setToolTip("最小化")
+        btn_min.clicked.connect(self.showMinimized)
+
+        btn_max = QPushButton("")
+        btn_max.setIcon(make_win_icon("max", "#475569", 12))
+        btn_max.setIconSize(QSize(12, 12))
+        btn_max.setFixedSize(34, 28)
+        btn_max.setStyleSheet(_win_btn_qss)
+        btn_max.setToolTip("最大化 / 还原")
+        btn_max.clicked.connect(lambda: self.showNormal() if self.isMaximized() else self.showMaximized())
+
+        btn_close = QPushButton("")
+        btn_close.setIcon(make_win_icon("close", "#475569", 12))
+        btn_close.setIconSize(QSize(12, 12))
+        btn_close.setFixedSize(34, 28)
+        btn_close.setStyleSheet(_close_btn_qss)
+        btn_close.setToolTip("关闭")
+        btn_close.enterEvent = lambda e, b=btn_close: (b.setIcon(make_win_icon("close", "#FFFFFF", 12)), QPushButton.enterEvent(b, e))[1]
+        btn_close.leaveEvent = lambda e, b=btn_close: (b.setIcon(make_win_icon("close", "#475569", 12)), QPushButton.leaveEvent(b, e))[1]
+        btn_close.clicked.connect(self.close)
+
+        h_layout.addWidget(btn_min)
+        h_layout.addWidget(btn_max)
+        h_layout.addWidget(btn_close)
         outer.addWidget(header)
 
         self._pulse_phase = False
@@ -654,7 +826,7 @@ class ControlPanel(QMainWindow):
 
     def _clear_transcripts(self) -> None:
         self.subtitle_box.clear()
-        self.pipeline.history.clear()
+        self.pipeline.clear_history()
 
     def _on_font_slider_changed(self, value: int) -> None:
         self.font_val_label.setText(f"{value} px")
@@ -1259,7 +1431,7 @@ class ControlPanel(QMainWindow):
                     Path(out_path).write_text(self.log_box.toPlainText(), encoding="utf-8")
                     self._append_log(f"已保存日志至: {Path(out_path)}")
         else:
-            self.pipeline.history.clear()
+            self.pipeline.clear_history()
             self.subtitle_box.clear()
             self.log_box.clear()
 

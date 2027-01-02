@@ -92,6 +92,14 @@ class SubtitlePipeline:
         self.history: list[SubtitleEvent] = []
         self._max_history = 5000
 
+    def clear_history(self) -> None:
+        lock = getattr(self, "_history_lock", None)
+        if lock is not None:
+            with lock:
+                self.history.clear()
+        else:
+            self.history.clear()
+
     def _append_history(self, event: SubtitleEvent) -> None:
         lock = getattr(self, "_history_lock", None)
         if lock is None:
@@ -450,7 +458,7 @@ class SubtitlePipeline:
                     latency_ms=int((time.perf_counter() - t0) * 1000),
                 )
                 self._append_history(event)
-                if same_epoch and seg.utt_id >= self._latest_displayed_utt_id:
+                if same_epoch:
                     self.on_subtitle(event)
             except Exception as exc:
                 self._emit_status(f"翻译失败: {exc}")
@@ -462,7 +470,7 @@ class SubtitlePipeline:
                 )
                 # 翻译失败也保留原文记录，导出 SRT 时不丢句
                 self._append_history(err_ev)
-                if epoch == self._profile_epoch and seg.utt_id >= self._latest_displayed_utt_id:
+                if epoch == self._profile_epoch:
                     self.on_subtitle(err_ev)
 
         # drain finished

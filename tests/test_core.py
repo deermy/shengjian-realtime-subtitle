@@ -30,6 +30,7 @@ class TestCoreHelpers(unittest.TestCase):
         self.assertTrue(_is_noise_or_hallucination("。。。！？"))
         self.assertTrue(_is_noise_or_hallucination("谢谢观看。"))
         self.assertTrue(_is_noise_or_hallucination("Thank you for watching."))
+        self.assertFalse(_is_noise_or_hallucination("Thank you for watching our English podcast about travel today."))
         self.assertFalse(_is_noise_or_hallucination("おはようございます"))
         self.assertFalse(_is_noise_or_hallucination("Hello world"))
 
