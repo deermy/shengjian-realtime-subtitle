@@ -58,6 +58,30 @@ class SpeechSegmenter:
         self._min_silence_samples = int(sample_rate * self.min_silence_sec)
         self._min_speech_samples = int(sample_rate * self.min_speech_sec)
         self._max_speech_samples = int(sample_rate * self.max_speech_sec)
+        self._hard_max_samples = int(sample_rate * self.max_speech_sec * 1.35)
+
+    def _should_force_cut(self, samples: np.ndarray) -> bool:
+        """Cut continuous speech softly at a tail micro-pause, or hard-cap at 1.35x max_speech_sec."""
+        if samples.size < self._max_speech_samples:
+            return False
+        if samples.size >= self._hard_max_samples:
+            return True
+        # Check last 600ms for a brief energy dip (80ms window)
+        tail_n = min(samples.size, int(self.sample_rate * 0.6))
+        win = int(self.sample_rate * 0.08)
+        if tail_n < win or win <= 0:
+            return False
+        overall_rms = float(np.sqrt(np.mean(samples * samples)))
+        if overall_rms <= 1e-5:
+            return True
+        tail = samples[-tail_n:]
+        step = win // 2
+        for start in range(0, tail.size - win + 1, step):
+            chunk = tail[start : start + win]
+            rms = float(np.sqrt(np.mean(chunk * chunk)))
+            if rms < max(0.02, overall_rms * 0.35):
+                return True
+        return False
 
     def push(self, frame: np.ndarray) -> list[np.ndarray]:
         if self._vad is not None:
@@ -68,6 +92,22 @@ class SpeechSegmenter:
                 self._vad.pop()
                 if samples.size >= self._min_speech_samples:
                     segments.append(samples)
+            # sherpa-onnx 的 max_speech_duration 在连续语音/背景音下可能延迟很久才切分，
+            # 这里补一层软切分 + 硬上限保护，避免长播客攒出整屏大段字幕。
+            if not segments:
+                try:
+                    if self._vad.is_speech_detected():
+                        cur = np.asarray(self._vad.current_segment.samples, dtype=np.float32)
+                        if self._should_force_cut(cur):
+                            self._vad.flush()
+                            while not self._vad.empty():
+                                s = np.asarray(self._vad.front.samples, dtype=np.float32)
+                                self._vad.pop()
+                                if s.size >= self._min_speech_samples:
+                                    segments.append(s)
+                            self._vad.reset()
+                except Exception:
+                    pass
             return segments
 
         # Energy fallback

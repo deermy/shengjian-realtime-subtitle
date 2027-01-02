@@ -69,6 +69,7 @@ class SubtitleOverlay(QWidget):
         display_mode: str = "both",
         on_geometry_changed: Callable[[list[int]], None] | None = None,
         on_lock_requested: Callable[[bool], None] | None = None,
+        on_close_requested: Callable[[], None] | None = None,
     ) -> None:
         super().__init__()
         self._bg_opacity = bg_opacity
@@ -78,6 +79,7 @@ class SubtitleOverlay(QWidget):
         self._auto_fade_sec = max(0.0, float(auto_fade_sec))
         self._on_geometry_changed = on_geometry_changed
         self._on_lock_requested = on_lock_requested
+        self._on_close_requested = on_close_requested
         self._src_color = "#E2E8F0"
         self._dst_color = "#FFFFFF"
         self._hovering = False
@@ -150,12 +152,19 @@ class SubtitleOverlay(QWidget):
         self._lock_handle.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
         h_lay = QHBoxLayout(self._lock_handle)
         h_lay.setContentsMargins(0, 0, 0, 0)
+        h_lay.setSpacing(4)
         self.lock_btn = QPushButton("")
         self.lock_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.lock_btn.setFixedSize(28, 24)
         self.lock_btn.setIconSize(QSize(14, 14))
         self.lock_btn.clicked.connect(self._toggle_lock_clicked)
+        self.close_btn = QPushButton("×")
+        self.close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.close_btn.setFixedSize(26, 24)
+        self.close_btn.setToolTip("隐藏悬浮字幕窗（识别与日志继续运行，可在控制面板重新开启）")
+        self.close_btn.clicked.connect(self._close_overlay_clicked)
         h_lay.addWidget(self.lock_btn)
+        h_lay.addWidget(self.close_btn)
         self._sync_lock_btn_style(click_through)
 
         if geometry and len(geometry) == 4:
@@ -181,6 +190,11 @@ class SubtitleOverlay(QWidget):
         if self.width() < min_w or self.height() < min_h:
             self.resize(max(self.width(), min_w), max(self.height(), min_h))
 
+    def _close_overlay_clicked(self) -> None:
+        self.hide()
+        if self._on_close_requested is not None:
+            self._on_close_requested()
+
     def _toggle_lock_clicked(self) -> None:
         next_locked = not self._click_through
         if self._on_lock_requested is not None:
@@ -191,35 +205,52 @@ class SubtitleOverlay(QWidget):
     def _sync_lock_btn_style(self, locked: bool) -> None:
         self.lock_btn.setText("")
         if locked:
-            self.lock_btn.setIcon(make_lock_icon(True, "#CBD5E1", 14))
+            self.lock_btn.setIcon(make_lock_icon(True, "#FFFFFF", 14))
             self.lock_btn.setToolTip("已锁定鼠标穿透（点击解锁，或按 Ctrl+Shift+L）")
             self.lock_btn.setStyleSheet(
                 "QPushButton {"
-                "  background: transparent;"
-                "  border: none;"
+                "  background: rgba(15, 23, 42, 135);"
+                "  border: 1px solid rgba(255, 255, 255, 45);"
                 "  border-radius: 6px;"
                 "  padding: 0px;"
                 "}"
                 "QPushButton:hover {"
-                "  background: rgba(36, 89, 196, 215);"
+                "  background: rgba(36, 89, 196, 225);"
+                "  border-color: rgba(255, 255, 255, 90);"
                 "}"
             )
-            self._lock_handle.setWindowOpacity(0.40)
+            self._lock_handle.setWindowOpacity(0.80)
         else:
             self.lock_btn.setIcon(make_lock_icon(False, "#FFFFFF", 14))
             self.lock_btn.setToolTip("未锁定（可拖动/缩放），点击锁定并开启鼠标穿透")
             self.lock_btn.setStyleSheet(
                 "QPushButton {"
-                "  background: rgba(255, 255, 255, 26);"
-                "  border: none;"
+                "  background: rgba(15, 23, 42, 120);"
+                "  border: 1px solid rgba(255, 255, 255, 38);"
                 "  border-radius: 6px;"
                 "  padding: 0px;"
                 "}"
                 "QPushButton:hover {"
-                "  background: rgba(36, 89, 196, 215);"
+                "  background: rgba(36, 89, 196, 225);"
+                "  border-color: rgba(255, 255, 255, 90);"
                 "}"
             )
-            self._lock_handle.setWindowOpacity(0.92)
+            self._lock_handle.setWindowOpacity(0.95)
+        self.close_btn.setStyleSheet(
+            "QPushButton {"
+            "  background: rgba(15, 23, 42, 125);"
+            "  border: 1px solid rgba(255, 255, 255, 38);"
+            "  border-radius: 6px;"
+            "  color: #FFFFFF;"
+            "  font-size: 15px;"
+            "  font-weight: 600;"
+            "  padding-bottom: 2px;"
+            "}"
+            "QPushButton:hover {"
+            "  background: rgba(185, 28, 28, 225);"
+            "  border-color: rgba(255, 255, 255, 90);"
+            "}"
+        )
         self._lock_handle.adjustSize()
 
     def _tick_pulse(self) -> None:
@@ -251,6 +282,9 @@ class SubtitleOverlay(QWidget):
         x = self.x() + self.width() - bw - 10
         y = self.y() + 8
         self._lock_handle.move(x, y)
+        if self.isVisible():
+            self._lock_handle.show()
+            self._lock_handle.raise_()
 
     def _position_bottom_center(self) -> None:
         screen = QGuiApplication.primaryScreen()
@@ -509,12 +543,15 @@ class SubtitleOverlay(QWidget):
 
         # 监听等待音频时，左上角缓慢呼吸的铜色状态点
         if self._listening:
+            painter.save()
             dot_alpha = 135 if self._pulse_phase else 255
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QColor(217, 119, 6, dot_alpha))
             painter.drawEllipse(QPoint(16, 16), 4, 4)
+            painter.restore()
 
         if not self._click_through:
+            painter.setBrush(Qt.BrushStyle.NoBrush)
             pen = QPen(QColor(255, 255, 255, 58), 1.0, Qt.PenStyle.SolidLine)
             painter.setPen(pen)
             painter.drawPath(path)

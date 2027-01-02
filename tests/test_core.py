@@ -108,6 +108,59 @@ class TestCoreHelpers(unittest.TestCase):
             self.assertIn("00:00:01,050 --> 00:00:02,550", txt)
             self.assertIn("second", txt)
 
+    def test_vad_hard_cap_splits_continuous_speech(self) -> None:
+        from src.asr.vad import SpeechSegmenter
+
+        class FakeSeg:
+            def __init__(self, samples):
+                self.samples = samples
+
+        class FakeSilero:
+            def __init__(self):
+                self._buf = []
+                self._queue = []
+                self.reset_called = False
+
+            def accept_waveform(self, frame):
+                self._buf.append(frame)
+
+            def is_speech_detected(self):
+                return len(self._buf) > 0
+
+            @property
+            def current_segment(self):
+                return FakeSeg(np.concatenate(self._buf))
+
+            def flush(self):
+                if self._buf:
+                    self._queue.append(FakeSeg(np.concatenate(self._buf)))
+                    self._buf.clear()
+
+            def empty(self):
+                return len(self._queue) == 0
+
+            @property
+            def front(self):
+                return self._queue[0]
+
+            def pop(self):
+                self._queue.pop(0)
+
+            def reset(self):
+                self.reset_called = True
+                self._buf.clear()
+
+        vad = SpeechSegmenter(Path("__nonexistent__.onnx"), sample_rate=16000, max_speech_sec=2.8)
+        fake = FakeSilero()
+        vad._vad = fake
+        emitted = []
+        # 4 seconds of continuous loud audio with no silence
+        for _ in range(8):
+            emitted.extend(vad.push(np.full(8000, 0.2, dtype=np.float32)))
+        self.assertEqual(len(emitted), 1)
+        self.assertLessEqual(emitted[0].size, int(16000 * 4.0))
+        self.assertTrue(fake.reset_called)
+
 
 class TestPipelineDrain(unittest.TestCase):
     def test_stop_drains_vad_flush_tail_sentence(self) -> None:

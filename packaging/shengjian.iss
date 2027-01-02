@@ -1,5 +1,5 @@
 #define MyAppName "声笺"
-#define MyAppVersion "1.0.0"
+#define MyAppVersion "1.0.1"
 #define MyAppExeName "声笺.exe"
 #define MyAppRoot SourcePath + "\.."
 #define MyDistDir MyAppRoot + "\dist\声笺"
