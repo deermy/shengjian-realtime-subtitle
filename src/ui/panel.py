@@ -41,6 +41,7 @@ from src.audio.processes import list_visible_apps
 from src.core.events import AppProfile, SubtitleEvent, write_json_atomic
 from src.core.pipeline import SubtitlePipeline
 from src.core.secrets import delete_api_key, get_api_key, save_api_key
+from src.translate.downloader import MODEL_CATALOG, download_gguf_model, download_llama_server
 from src.translate.llm_client import OpenAICompatTranslator, fetch_models
 from src.translate.local_server import LocalLLMManager, discover_gguf_models
 from src.ui.icons import (
@@ -101,6 +102,8 @@ class ControlPanel(QMainWindow):
     model_list_signal = Signal(bool, object)
     local_llm_signal = Signal(bool, str)
     pipeline_stopped_signal = Signal()
+    dl_progress_signal = Signal(int, int, str)
+    dl_done_signal = Signal(bool, str, str)
 
     def __init__(
         self,
@@ -133,6 +136,8 @@ class ControlPanel(QMainWindow):
             on_status=lambda msg: self.status_signal.emit(msg),
         )
         self._backend_gen = 0
+        self._dl_cancel = threading.Event()
+        self._dl_busy = False
 
         self.setWindowTitle("声笺 · 实时多语种字幕")
         icon_path = Path(__file__).resolve().parent / "app.ico"
@@ -148,6 +153,8 @@ class ControlPanel(QMainWindow):
         self.model_list_signal.connect(self._on_models_fetched)
         self.local_llm_signal.connect(self._on_local_llm_done)
         self.pipeline_stopped_signal.connect(self._on_pipeline_stopped)
+        self.dl_progress_signal.connect(self._on_dl_progress)
+        self.dl_done_signal.connect(self._on_dl_done)
 
         self._build_ui()
         self.overlay._on_geometry_changed = lambda _geo: self._save_ui_prefs()
@@ -624,8 +631,8 @@ class ControlPanel(QMainWindow):
         # ---- Backend card stack (show ONLY active backend card) ----
         self.backend_stack = QStackedWidget()
 
-        # ---- Local lightweight LLM (HY-MT2-1.8B via llama-server) ----
-        self.local_group, local_layout, self.local_title_lbl = self._make_card("本地轻量模型（HY-MT2-1.8B / llama-server）")
+        # ---- Local lightweight LLM (llama-server + GGUF) ----
+        self.local_group, local_layout, self.local_title_lbl = self._make_card("本地轻量模型（llama-server / GGUF）")
         local_layout.setSpacing(10)
         local_form = QFormLayout()
         local_form.setLabelAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
@@ -639,10 +646,15 @@ class ControlPanel(QMainWindow):
         self.local_server_input.setPlaceholderText("例如: bin/llama-server.exe")
         self.local_server_input.editingFinished.connect(self._save_local_llm_prefs)
         btn_pick_srv = QPushButton("浏览")
-        btn_pick_srv.setFixedWidth(60)
+        btn_pick_srv.setFixedWidth(56)
         btn_pick_srv.clicked.connect(self._browse_llama_server)
+        self.btn_dl_llama = QPushButton("下载")
+        self.btn_dl_llama.setFixedWidth(56)
+        self.btn_dl_llama.setToolTip("自动下载最新 llama.cpp Windows Vulkan x64 发行版到 bin/")
+        self.btn_dl_llama.clicked.connect(self._on_click_dl_llama)
         srv_row.addWidget(self.local_server_input, 1)
         srv_row.addWidget(btn_pick_srv)
+        srv_row.addWidget(self.btn_dl_llama)
         local_form.addRow("推理程序：", srv_row)
 
         mdl_row = QHBoxLayout()
@@ -659,11 +671,24 @@ class ControlPanel(QMainWindow):
         self.local_model_combo.setCurrentText(saved_mdl)
         self.local_model_combo.lineEdit().editingFinished.connect(self._save_local_llm_prefs)
         btn_pick_mdl = QPushButton("浏览")
-        btn_pick_mdl.setFixedWidth(60)
+        btn_pick_mdl.setFixedWidth(56)
         btn_pick_mdl.clicked.connect(self._browse_local_gguf)
         mdl_row.addWidget(self.local_model_combo, 1)
         mdl_row.addWidget(btn_pick_mdl)
         local_form.addRow("GGUF 模型：", mdl_row)
+
+        dl_row = QHBoxLayout()
+        dl_row.setSpacing(6)
+        self.dl_preset_combo = self._shrink_combo(QComboBox())
+        for preset in MODEL_CATALOG:
+            self.dl_preset_combo.addItem(preset.label, preset.id)
+        self.btn_dl_model = QPushButton("一键下载")
+        self.btn_dl_model.setFixedWidth(84)
+        self.btn_dl_model.setToolTip("优先走 ModelScope 国内高速源下载到 models/llm/，支持断点续传")
+        self.btn_dl_model.clicked.connect(self._on_click_dl_model)
+        dl_row.addWidget(self.dl_preset_combo, 1)
+        dl_row.addWidget(self.btn_dl_model)
+        local_form.addRow("在线获取：", dl_row)
 
         local_layout.addLayout(local_form)
 
@@ -675,7 +700,7 @@ class ControlPanel(QMainWindow):
 
         lstatus_row = QHBoxLayout()
         lstatus_row.setSpacing(8)
-        self.local_status_label = QLabel("已就绪，切换至本地模式时将自动启动。")
+        self.local_status_label = QLabel("推理程序与模型均从官方公开源直链下载，遵循各自原始协议。")
         self.local_status_label.setObjectName("mutedHint")
         self.local_status_label.setWordWrap(True)
         self.btn_local_action = QPushButton("重试")
@@ -1242,6 +1267,103 @@ class ControlPanel(QMainWindow):
         else:
             self._stop_local_llm()
 
+    def _set_dl_busy(self, busy: bool, kind: str = "") -> None:
+        self._dl_busy = busy
+        self.btn_dl_llama.setEnabled(not busy)
+        self.dl_preset_combo.setEnabled(not busy)
+        if busy:
+            self.btn_dl_model.setText("取消")
+            self.btn_dl_model.setEnabled(True)
+            self.local_progress.setVisible(True)
+            self.local_progress.setRange(0, 0)
+            self.btn_local_action.setVisible(False)
+        else:
+            self.btn_dl_model.setText("一键下载")
+            self.btn_dl_model.setEnabled(True)
+            self.local_progress.setVisible(False)
+
+    def _on_click_dl_llama(self) -> None:
+        if self._dl_busy:
+            return
+        self._dl_cancel.clear()
+        self._set_dl_busy(True, "llama")
+        self.local_status_label.setStyleSheet("color: #475569;")
+        self.local_status_label.setText("正在获取最新 llama.cpp 发行版...")
+
+        def _worker() -> None:
+            try:
+                exe = download_llama_server(
+                    bin_dir=self.root_dir / "bin",
+                    variant="vulkan",
+                    on_progress=lambda d, t, msg: self.dl_progress_signal.emit(d, t, msg),
+                    cancel_event=self._dl_cancel,
+                )
+                self.dl_done_signal.emit(True, "llama", str(exe))
+            except Exception as exc:
+                self.dl_done_signal.emit(False, "llama", str(exc))
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _on_click_dl_model(self) -> None:
+        if self._dl_busy:
+            self._dl_cancel.set()
+            self.local_status_label.setText("正在取消下载...")
+            return
+        preset_id = str(self.dl_preset_combo.currentData() or "")
+        preset = next((p for p in MODEL_CATALOG if p.id == preset_id), MODEL_CATALOG[0])
+        self._dl_cancel.clear()
+        self._set_dl_busy(True, "model")
+        self.local_status_label.setStyleSheet("color: #475569;")
+        self.local_status_label.setText(f"准备下载 {preset.label}...")
+
+        def _worker() -> None:
+            try:
+                model_path = download_gguf_model(
+                    preset=preset,
+                    models_dir=self.root_dir / "models" / "llm",
+                    on_progress=lambda d, t, msg: self.dl_progress_signal.emit(d, t, msg),
+                    cancel_event=self._dl_cancel,
+                )
+                self.dl_done_signal.emit(True, "model", str(model_path))
+            except Exception as exc:
+                self.dl_done_signal.emit(False, "model", str(exc))
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _on_dl_progress(self, done: int, total: int, msg: str) -> None:
+        if total > 0:
+            self.local_progress.setRange(0, 100)
+            self.local_progress.setValue(min(100, int(done * 100 / total)))
+        else:
+            self.local_progress.setRange(0, 0)
+        self.local_status_label.setText(msg)
+
+    def _on_dl_done(self, ok: bool, kind: str, payload: str) -> None:
+        self._set_dl_busy(False, kind)
+        if not ok:
+            self.local_status_label.setStyleSheet("color: #B91C1C;")
+            self.local_status_label.setText(f"下载失败：{payload}")
+            self._append_log(f"[ERR] 下载失败 ({kind}): {payload}")
+            return
+
+        if kind == "llama":
+            self.local_server_input.setText(payload)
+            self._save_local_llm_prefs()
+            self.local_status_label.setStyleSheet("color: #15803D;")
+            self.local_status_label.setText(f"已下载推理框架：{Path(payload).name}")
+            self._append_log(f"[OK] 已下载 llama-server: {payload}")
+        else:
+            if self.local_model_combo.findText(payload) < 0:
+                self.local_model_combo.addItem(payload)
+            self.local_model_combo.setCurrentText(payload)
+            self._save_local_llm_prefs()
+            self.local_status_label.setStyleSheet("color: #15803D;")
+            self.local_status_label.setText(f"已下载模型：{Path(payload).name}")
+            self._append_log(f"[OK] 已下载模型: {payload}")
+
+        if self.radio_local.isChecked():
+            self._start_local_llm()
+
     def _start_local_llm(self) -> None:
         self._backend_gen += 1
         gen = self._backend_gen
@@ -1333,6 +1455,7 @@ class ControlPanel(QMainWindow):
 
     def closeEvent(self, event) -> None:  # noqa: N802
         self._backend_gen += 1
+        self._dl_cancel.set()
         self.local_llm.cancel()
         if self.pipeline._running:
             self.pipeline.stop()
