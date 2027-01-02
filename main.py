@@ -13,7 +13,7 @@ from src.core.events import SubtitleEvent, load_json_config, load_profiles
 from src.core.secrets import get_api_key
 from src.translate.llm_client import OpenAICompatTranslator
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
 CONFIG_PATH = ROOT / "config" / "app_config.json"
 LOCAL_CONFIG_PATH = ROOT / "config" / "app_config.local.json"
 PROFILES_DIR = ROOT / "config" / "profiles"
