@@ -1,34 +1,56 @@
-"""Unified 2x HiDPI QPainter linear icons and tiny SVG assets for QSS controls."""
+"""Unified 2x HiDPI QPainter linear icons and tiny PNG assets for QSS controls."""
 
 from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import QPoint, QRect, Qt
+from PySide6.QtCore import QPoint, QPointF, QRect, Qt
 from PySide6.QtGui import QColor, QIcon, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
 
 ASSETS_DIR = Path(__file__).resolve().parent / "assets"
 
-_CHECK_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none">
-  <path d="M3.5 8.5L6.5 11.5L12.5 4.8" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
-</svg>
-"""
 
-_CHEVRON_DOWN_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none">
-  <path d="M4.2 6.2L8 10L11.8 6.2" stroke="#64748B" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-</svg>
-"""
+def _save_check_png(path: Path) -> None:
+    pm = QPixmap(32, 32)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    pen = QPen(QColor("#FFFFFF"), 4.4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+    p.setPen(pen)
+    path_shape = QPainterPath()
+    path_shape.moveTo(QPointF(7.0, 17.0))
+    path_shape.lineTo(QPointF(13.0, 23.0))
+    path_shape.lineTo(QPointF(25.0, 9.6))
+    p.drawPath(path_shape)
+    p.end()
+    pm.save(str(path), "PNG")
 
 
-def ensure_qss_svgs() -> tuple[str, str]:
-    """Write crisp checkbox & combo chevron SVGs once and return forward-slash paths."""
+def _save_chevron_down_png(path: Path) -> None:
+    pm = QPixmap(32, 32)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    pen = QPen(QColor("#64748B"), 3.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+    p.setPen(pen)
+    path_shape = QPainterPath()
+    path_shape.moveTo(QPointF(8.4, 12.4))
+    path_shape.lineTo(QPointF(16.0, 20.0))
+    path_shape.lineTo(QPointF(23.6, 12.4))
+    p.drawPath(path_shape)
+    p.end()
+    pm.save(str(path), "PNG")
+
+
+def ensure_qss_icons() -> tuple[str, str]:
+    """Write crisp 2x PNG checkbox & combo chevron icons once and return forward-slash paths."""
     ASSETS_DIR.mkdir(parents=True, exist_ok=True)
-    check_path = ASSETS_DIR / "check.svg"
-    chev_path = ASSETS_DIR / "chevron_down.svg"
+    check_path = ASSETS_DIR / "check.png"
+    chev_path = ASSETS_DIR / "chevron_down.png"
     if not check_path.exists():
-        check_path.write_text(_CHECK_SVG, encoding="utf-8")
+        _save_check_png(check_path)
     if not chev_path.exists():
-        chev_path.write_text(_CHEVRON_DOWN_SVG, encoding="utf-8")
+        _save_chevron_down_png(chev_path)
     return check_path.as_posix(), chev_path.as_posix()
 
 

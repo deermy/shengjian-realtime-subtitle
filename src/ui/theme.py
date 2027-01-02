@@ -11,11 +11,11 @@ Radius:     4px badge / 8px control / 12px card
 
 from __future__ import annotations
 
-from src.ui.icons import ensure_qss_svgs
+from src.ui.icons import ensure_qss_icons
 
 
 def build_panel_qss() -> str:
-    check_svg, chevron_svg = ensure_qss_svgs()
+    check_icon, chevron_icon = ensure_qss_icons()
     return f"""
 QMainWindow, QWidget#rootPage {{
     background: #F4F6FA;
@@ -208,7 +208,7 @@ QComboBox::drop-down {{
     background: transparent;
 }}
 QComboBox::down-arrow {{
-    image: url("{chevron_svg}");
+    image: url("{chevron_icon}");
     width: 12px;
     height: 12px;
 }}
@@ -326,7 +326,7 @@ QSlider::handle:horizontal:hover {{
     border-color: #1D49A6;
 }}
 
-/* Checkbox with crisp SVG check mark */
+/* Checkbox with crisp PNG check mark */
 QCheckBox {{
     spacing: 8px;
     color: #1E293B;
@@ -347,7 +347,7 @@ QCheckBox::indicator:hover {{
 QCheckBox::indicator:checked {{
     background: #2459C4;
     border-color: #2459C4;
-    image: url("{check_svg}");
+    image: url("{check_icon}");
 }}
 
 /* Indeterminate progress bar */
