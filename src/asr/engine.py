@@ -42,6 +42,25 @@ def _is_noise_or_hallucination(text: str) -> bool:
     return any(pat in norm or pat in text.lower() for pat in _HALLUCINATION_PATTERNS)
 
 
+def _normalize_audio(
+    samples: np.ndarray,
+    target_rms: float = 0.10,
+    max_gain: float = 6.0,
+    min_rms: float = 0.008,
+) -> np.ndarray:
+    """Gently normalize speech loudness while avoiding amplification of pure noise."""
+    if samples.size == 0:
+        return samples
+    work = samples.astype(np.float32, copy=False)
+    rms = float(np.sqrt(np.mean(work * work)))
+    if rms < min_rms:
+        return work
+    gain = min(max_gain, target_rms / rms)
+    if 0.85 <= gain <= 1.15:
+        return work
+    return np.clip(work * gain, -0.98, 0.98).astype(np.float32)
+
+
 class SenseVoiceEngine:
     """Offline SenseVoiceSmall recognizer running on segmented utterances."""
 
@@ -111,7 +130,8 @@ class SenseVoiceEngine:
         if samples.size == 0 or not self._ensure_loaded(language):
             return ""
         stream = self._recognizer.create_stream()
-        stream.accept_waveform(self.sample_rate, samples.astype(np.float32))
+        norm = _normalize_audio(samples)
+        stream.accept_waveform(self.sample_rate, norm)
         self._recognizer.decode_stream(stream)
         text = _clean_text(stream.result.text)
         if _is_noise_or_hallucination(text):

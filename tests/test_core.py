@@ -160,6 +160,19 @@ class TestCoreHelpers(unittest.TestCase):
         self.assertEqual(len(emitted), 1)
         self.assertLessEqual(emitted[0].size, int(16000 * 4.0))
         self.assertTrue(fake.reset_called)
+        # Tail after valley cut must be re-fed to VAD instead of dropped
+        self.assertGreater(len(fake._buf), 0)
+
+    def test_asr_normalize_audio_guardrails(self) -> None:
+        from src.asr.engine import _normalize_audio
+
+        quiet_noise = np.full(1600, 0.001, dtype=np.float32)
+        self.assertTrue(np.allclose(_normalize_audio(quiet_noise), quiet_noise))
+
+        soft_speech = np.full(1600, 0.02, dtype=np.float32)
+        boosted = _normalize_audio(soft_speech)
+        self.assertGreater(float(np.mean(boosted)), float(np.mean(soft_speech)) * 3.0)
+        self.assertLessEqual(float(np.max(np.abs(boosted))), 0.98)
 
 
 class TestPipelineDrain(unittest.TestCase):
